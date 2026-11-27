@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>新北市板橋區牙科 3D 醫療地圖｜特別標注：大原牙醫診所</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg-slate: #0b1120;
+      --panel-bg: rgba(15, 23, 42, 0.88);
+      --panel-border: rgba(148, 163, 184, 0.22);
+      --amber: #fbbf24;
+      --sky: #38bdf8;
+      --rose: #fb7185;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg-slate);
+      color: #f8fafc; font-family: "Inter", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+    }
+    #map-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+    #map, #fallback-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #fallback-canvas { display: none; cursor: grab; }
+    #fallback-canvas:active { cursor: grabbing; }
+    .glass-panel {
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes amberPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.55); }
+      50% { box-shadow: 0 0 0 7px rgba(251, 191, 36, 0); }
+    }
+    .pulse-amber { animation: amberPulse 2.2s infinite; }
+    .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left {
+      bottom: 94px !important;
+    }
+    @media (min-width: 768px) {
+      .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left {
+        bottom: 84px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="map-container">
+    <div id="map"></div>
+    <canvas id="fallback-canvas"></canvas>
+  </div>
+
+  <!-- Top Slim Floating Bar -->
+  <header class="fixed top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel rounded-2xl px-3 py-1.5 flex items-center gap-2 pointer-events-auto min-w-0">
+      <span class="w-2.5 h-2.5 rounded-full bg-amber-400 pulse-amber shrink-0"></span>
+      <div class="truncate">
+        <span class="text-xs sm:text-sm font-bold tracking-tight text-slate-50">板橋牙科 3D 圖譜</span>
+        <span class="hidden sm:inline text-[11px] text-slate-400 ml-1.5">204 家院所 · 板南線走廊</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 pointer-events-auto overflow-x-auto no-scrollbar">
+      <button id="btn-focus-dayuan" type="button"
+        class="px-2.5 py-1.5 rounded-xl bg-amber-400/95 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/25 flex items-center gap-1 shrink-0 transition">
+        <span>★</span><span>大原牙醫診所</span>
+      </button>
+
+      <select id="style-select" aria-label="底圖樣式"
+        class="glass-panel rounded-xl px-2 py-1.5 text-xs text-slate-100 bg-slate-900/90 outline-none cursor-pointer shrink-0">
+        <option value="dark">夜間 3D</option>
+        <option value="liberty">日間 3D</option>
+        <option value="positron">極簡 3D</option>
+        <option value="arcgis-street">街道導航</option>
+        <option value="arcgis-sat">衛星影像</option>
+      </select>
+
+      <button id="btn-toggle-3d" type="button"
+        class="glass-panel rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-slate-800/90 shrink-0 transition">
+        3D 視角
+      </button>
+
+      <button id="btn-toggle-labels" type="button"
+        class="glass-panel rounded-xl px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-slate-800/90 shrink-0 transition">
+        標籤: 全開
+      </button>
+
+      <button id="btn-tour" type="button"
+        class="glass-panel rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800/90 shrink-0 transition hidden sm:inline-flex">
+        導覽
+      </button>
+
+      <button id="btn-drawer" type="button"
+        class="glass-panel rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-800/90 shrink-0 transition">
+        清單 (<span id="drawer-count">204</span>)
+      </button>
+    </div>
+  </header>
+
+  <!-- Floating Detail Card -->
+  <aside id="detail-card"
+    class="hidden fixed left-2.5 right-2.5 sm:left-auto sm:right-3 sm:w-88 bottom-[102px] sm:bottom-[92px] z-30 glass-panel rounded-2xl p-3.5 text-slate-100 transition-all">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap mb-1">
+          <span id="detail-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full"></span>
+          <span id="detail-zone" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700"></span>
+        </div>
+        <h2 id="detail-name" class="text-sm sm:text-base font-bold text-white leading-snug"></h2>
+      </div>
+      <button id="btn-close-detail" type="button" aria-label="關閉詳情"
+        class="w-7 h-7 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm shrink-0">
+        ✕
+      </button>
+    </div>
+    <div class="mt-2 space-y-1 text-xs text-slate-300">
+      <p><span class="text-slate-400">地址：</span><span id="detail-addr"></span></p>
+      <p><span class="text-slate-400">電話：</span><a id="detail-phone" href="#" class="text-sky-300 hover:underline font-medium"></a></p>
+      <p><span class="text-slate-400">執業規模：</span><span id="detail-dentists"></span></p>
+      <p id="detail-note-wrap" class="text-[11px] text-amber-200/90 bg-amber-500/10 border border-amber-400/20 rounded-lg px-2 py-1 mt-1.5"></p>
+    </div>
+    <div class="mt-3 grid grid-cols-2 gap-2">
+      <a id="detail-gmaps" target="_blank" rel="noopener noreferrer"
+        class="text-center py-1.5 rounded-xl bg-sky-500/90 hover:bg-sky-400 text-slate-950 font-bold text-xs transition">
+        Google Maps 導航
+      </a>
+      <a id="detail-osm" target="_blank" rel="noopener noreferrer"
+        class="text-center py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+        OpenStreetMap
+      </a>
+    </div>
+  </aside>
+
+  <!-- Slide-over List Drawer -->
+  <section id="list-drawer"
+    class="hidden fixed top-14 right-2.5 bottom-[100px] sm:bottom-[90px] w-[calc(100vw-20px)] sm:w-88 z-30 glass-panel rounded-2xl flex flex-col overflow-hidden">
+    <div class="px-3.5 py-2.5 border-b border-slate-700/60 flex items-center justify-between">
+      <div>
+        <h3 class="text-xs font-bold text-slate-100">板橋區牙科醫療單位清單</h3>
+        <p class="text-[10px] text-slate-400">點選任一院所立即飛越至 3D 位置</p>
+      </div>
+      <button id="btn-close-drawer" type="button"
+        class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center justify-center">✕</button>
+    </div>
+    <div id="drawer-list" class="flex-1 overflow-y-auto p-2 space-y-1.5"></div>
+  </section>
+
+  <!-- Compact Bottom Dock (<= 20% height so map stays >= 80% on mobile portrait) -->
+  <footer class="fixed bottom-2 left-2.5 right-2.5 z-20 flex justify-center pointer-events-none">
+    <div class="glass-panel rounded-2xl px-2.5 py-2 w-full max-w-3xl pointer-events-auto">
+      <div class="flex items-center gap-1.5">
+        <input id="search-input" type="search" placeholder="搜尋診所、路名、電話..."
+          class="flex-1 min-w-0 bg-slate-900/90 border border-slate-700/80 rounded-xl px-2.5 py-1 text-xs text-slate-100 placeholder-slate-400 outline-none focus:border-amber-400" />
+        <select id="zone-select" aria-label="生活圈篩選"
+          class="bg-slate-900/90 border border-slate-700/80 rounded-xl px-2 py-1 text-xs text-slate-100 outline-none shrink-0 max-w-[132px]">
+          <option value="all">全板橋 (204)</option>
+          <option value="府中／後埔">府中／後埔 (63)</option>
+          <option value="江子翠">江子翠 (35)</option>
+          <option value="新埔／致理">新埔／致理 (33)</option>
+          <option value="新板特區">新板特區 (27)</option>
+          <option value="亞東／浮洲">亞東／浮洲 (20)</option>
+          <option value="埔墘／三民">埔墘／三民 (16)</option>
+          <option value="溪崑地區">溪崑地區 (10)</option>
+        </select>
+      </div>
+
+      <div class="mt-1.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div id="cat-filters" class="flex items-center gap-1 shrink-0">
+          <button type="button" data-cat="all" class="cat-btn px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-sky-500 text-slate-950">全部 204</button>
+          <button type="button" data-cat="highlight" class="cat-btn px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-amber-300 border border-amber-400/40">★ 大原牙醫 1</button>
+          <button type="button" data-cat="clinic" class="cat-btn px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-800 text-slate-300">診所 201</button>
+          <button type="button" data-cat="hospital" class="cat-btn px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-800 text-rose-300">醫院 2</button>
+        </div>
+        <div class="hidden sm:flex items-center gap-2.5 text-[10px] text-slate-400 shrink-0">
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-400 inline-block"></i>大原牙醫</span>
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-sky-400 inline-block"></i>一般診所</span>
+          <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-rose-400 inline-block"></i>醫院牙科</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const DENTAL_UNITS = [{"id": "hosp-1", "cat": "hospital", "zone": "亞東／浮洲", "name": "亞東紀念醫院（牙科部／口腔顎面外科）", "address": "新北市板橋區南雅南路二段21號", "phone": "02-89667000", "dentists": 20, "lng": 121.4528, "lat": 24.9968, "note": "板橋唯一醫學中心，設有完整牙科部、口腔顎面外科與急診醫療。", "highlight": false}, {"id": "hosp-2", "cat": "hospital", "zone": "府中／後埔", "name": "板橋中興醫院（牙科門診）", "address": "新北市板橋區忠孝路15號", "phone": "02-29590707", "dentists": 3, "lng": 121.4612, "lat": 25.0038, "note": "板橋地區急救責任醫院，設有口腔顏面外科與牙科門診。", "highlight": false}, {"id": "c-1", "cat": "clinic", "zone": "埔墘／三民", "name": "尚誠牙醫診所", "address": "新北市板橋區中山路二段5號(1樓)", "phone": "02-22584101", "dentists": 1, "lng": 121.47546, "lat": 25.01609, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-2", "cat": "clinic", "zone": "府中／後埔", "name": "尚美美學牙醫診所", "address": "新北市板橋區中正路207號1、2樓", "phone": "02-89653000", "dentists": 6, "lng": 121.45614, "lat": 25.01183, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-3", "cat": "clinic", "zone": "新埔／致理", "name": "悅美牙醫診所", "address": "新北市板橋區文化路1段27號〈1樓~3樓〉、29號〈1樓~3樓〉", "phone": "02-22720623", "dentists": 1, "lng": 121.46746, "lat": 25.02124, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-4", "cat": "clinic", "zone": "府中／後埔", "name": "上安牙醫診所", "address": "新北市板橋區中正路317號", "phone": "02-29699738", "dentists": 1, "lng": 121.45708, "lat": 25.0127, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-5", "cat": "clinic", "zone": "府中／後埔", "name": "鼎極牙醫診所", "address": "新北市板橋區忠孝路61號1樓、63號1樓", "phone": "02-29590765", "dentists": 4, "lng": 121.4654, "lat": 25.00532, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-6", "cat": "clinic", "zone": "府中／後埔", "name": "辭林牙醫診所", "address": "新北市板橋區館前東路98∼3號", "phone": "02-9509527", "dentists": 1, "lng": 121.45875, "lat": 25.00778, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-7", "cat": "clinic", "zone": "新板特區", "name": "元齡牙醫診所", "address": "新北市板橋區民權路258－6號1F", "phone": "02-29681846", "dentists": 2, "lng": 121.4605, "lat": 25.01584, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-8", "cat": "clinic", "zone": "埔墘／三民", "name": "偉仁牙醫診所", "address": "新北市板橋區三民路2段203之5號(1~3樓)、203之6號(1樓)", "phone": "02-29581797", "dentists": 8, "lng": 121.47727, "lat": 25.01469, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 8 位）。"}, {"id": "c-9", "cat": "clinic", "zone": "新板特區", "name": "胡牙醫診所", "address": "新北市板橋區文化路一段188巷16號", "phone": "02-22580233", "dentists": 1, "lng": 121.46281, "lat": 25.01476, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-10", "cat": "clinic", "zone": "府中／後埔", "name": "上揚牙醫診所", "address": "新北市板橋區府中路7號", "phone": "02-9671236", "dentists": 1, "lng": 121.45962, "lat": 25.00709, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-11", "cat": "clinic", "zone": "江子翠", "name": "麗德牙醫診所", "address": "新北市板橋區文化路二段20號2樓", "phone": "02-2521405", "dentists": 1, "lng": 121.47105, "lat": 25.02667, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-12", "cat": "clinic", "zone": "新埔／致理", "name": "正昌牙醫診所", "address": "新北市板橋區裕民街36巷1號", "phone": "02-9552649", "dentists": 1, "lng": 121.46245, "lat": 25.02389, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-13", "cat": "clinic", "zone": "亞東／浮洲", "name": "博仁牙醫診所", "address": "新北市板橋區南雅南路二段一一之三號一樓", "phone": "02-29578272", "dentists": 1, "lng": 121.45329, "lat": 24.99864, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-14", "cat": "clinic", "zone": "府中／後埔", "name": "益新牙醫診所", "address": "新北市板橋區南雅南路一段74號(1、2樓)", "phone": "02-29682899", "dentists": 2, "lng": 121.45617, "lat": 25.00888, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-15", "cat": "clinic", "zone": "埔墘／三民", "name": "章牙醫診所", "address": "新北市板橋區中山路二段86號2樓", "phone": "02-29558997", "dentists": 1, "lng": 121.47706, "lat": 25.01668, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-16", "cat": "clinic", "zone": "新板特區", "name": "福倫牙醫診所", "address": "新北市板橋區民權路219號", "phone": "02-29675774", "dentists": 1, "lng": 121.45909, "lat": 25.01537, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-17", "cat": "clinic", "zone": "新埔／致理", "name": "安信牙醫診所", "address": "新北市板橋區文化路一段355號1、2樓", "phone": "02-2569616", "dentists": 4, "lng": 121.46686, "lat": 25.02142, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-18", "cat": "clinic", "zone": "江子翠", "name": "展望牙醫診所", "address": "新北市板橋區莊敬路一四九號", "phone": "02-22599308", "dentists": 2, "lng": 121.46845, "lat": 25.02738, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-19", "cat": "clinic", "zone": "埔墘／三民", "name": "育德牙醫診所", "address": "新北市板橋區三民路二段一一三號", "phone": "02-29563451", "dentists": 1, "lng": 121.47844, "lat": 25.01458, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-20", "cat": "clinic", "zone": "府中／後埔", "name": "時代牙醫診所", "address": "新北市板橋區忠孝路12號", "phone": "02-9514305", "dentists": 1, "lng": 121.46412, "lat": 25.0055, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-21", "cat": "clinic", "zone": "江子翠", "name": "時尚牙醫診所", "address": "新北市板橋區雙十路2段152號1樓及松柏街1巷7號1樓", "phone": "02-22515000", "dentists": 3, "lng": 121.47187, "lat": 25.02997, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-22", "cat": "clinic", "zone": "府中／後埔", "name": "民懷牙醫診所", "address": "新北市板橋區國慶路一八一號", "phone": "02-89641597", "dentists": 1, "lng": 121.46271, "lat": 25.00362, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-23", "cat": "clinic", "zone": "新板特區", "name": "太平洋牙醫診所", "address": "新北市板橋區漢生東路三四八號一樓", "phone": "02-29635654", "dentists": 2, "lng": 121.46501, "lat": 25.01436, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-24", "cat": "clinic", "zone": "亞東／浮洲", "name": "新品牙醫診所", "address": "新北市板橋區龍興街十五號一樓", "phone": "02-29606994", "dentists": 1, "lng": 121.44698, "lat": 25.00042, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-25", "cat": "clinic", "zone": "新埔／致理", "name": "新安牙醫診所", "address": "新北市板橋區民生路二段218號1樓", "phone": "02-22590308", "dentists": 3, "lng": 121.46944, "lat": 25.02302, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-26", "cat": "clinic", "zone": "亞東／浮洲", "name": "喜樂牙醫診所", "address": "新北市板橋區四川路二段九十九－七號", "phone": "02-29554291", "dentists": 2, "lng": 121.45296, "lat": 24.99589, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-27", "cat": "clinic", "zone": "江子翠", "name": "誼康美學牙醫診所", "address": "新北市板橋區文化路二段175號1樓及夾層", "phone": "02-22508765", "dentists": 8, "lng": 121.47342, "lat": 25.02723, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 8 位）。"}, {"id": "c-28", "cat": "clinic", "zone": "府中／後埔", "name": "南雅牙醫診所", "address": "新北市板橋區南雅南路一段95號1.2F", "phone": "02-29667240", "dentists": 2, "lng": 121.4594, "lat": 25.00834, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-29", "cat": "clinic", "zone": "江子翠", "name": "立潔牙醫診所", "address": "新北市板橋區文化路二段23號1樓", "phone": "02-22508082", "dentists": 1, "lng": 121.47056, "lat": 25.02915, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-30", "cat": "clinic", "zone": "新埔／致理", "name": "晶美牙醫診所", "address": "新北市板橋區文化路一段219一1號(共四層使用1-3樓)", "phone": "02-89681189", "dentists": 5, "lng": 121.46588, "lat": 25.02135, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-31", "cat": "clinic", "zone": "埔墘／三民", "name": "振榮牙醫診所", "address": "新北市板橋區三民路二段一五七號", "phone": "02-29615813", "dentists": 4, "lng": 121.47862, "lat": 25.01737, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-32", "cat": "clinic", "zone": "府中／後埔", "name": "家德牙醫診所", "address": "新北市板橋區重慶路三０八巷十號", "phone": "02-89541305", "dentists": 4, "lng": 121.46437, "lat": 25.00578, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-33", "cat": "clinic", "zone": "亞東／浮洲", "name": "板橋誠品牙醫診所", "address": "新北市板橋區四川路1段57號2樓", "phone": "02-29561250", "dentists": 1, "lng": 121.45625, "lat": 24.99805, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-34", "cat": "clinic", "zone": "埔墘／三民", "name": "德崴聯合牙醫診所", "address": "新北市板橋區中山路二段二二四號", "phone": "02-29504581", "dentists": 2, "lng": 121.4792, "lat": 25.0169, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-35", "cat": "clinic", "zone": "埔墘／三民", "name": "菁樺牙醫診所", "address": "新北市板橋區民生路一段十九號一樓", "phone": "02-29599192", "dentists": 1, "lng": 121.47686, "lat": 25.01606, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-36", "cat": "clinic", "zone": "府中／後埔", "name": "岳德聯合牙醫診所", "address": "新北市板橋區中正路四十三號一、二樓", "phone": "02-29699292", "dentists": 8, "lng": 121.45376, "lat": 25.01431, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 8 位）。"}, {"id": "c-37", "cat": "clinic", "zone": "溪崑地區", "name": "大立牙醫診所", "address": "新北市板橋區溪北路一三０號", "phone": "02-26835288", "dentists": 1, "lng": 121.4306, "lat": 24.99454, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-38", "cat": "clinic", "zone": "新埔／致理", "name": "正欣牙醫診所", "address": "新北市板橋區新海路一一五號", "phone": "02-82573355", "dentists": 2, "lng": 121.46399, "lat": 25.02262, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-39", "cat": "clinic", "zone": "府中／後埔", "name": "盈仁牙醫診所", "address": "新北市板橋區中正路二七八號", "phone": "02-29653066", "dentists": 1, "lng": 121.45471, "lat": 25.01374, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-40", "cat": "clinic", "zone": "府中／後埔", "name": "匯通牙醫診所", "address": "新北市板橋區忠孝路四六號", "phone": "02-89532920", "dentists": 3, "lng": 121.46324, "lat": 25.0049, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-41", "cat": "clinic", "zone": "埔墘／三民", "name": "軒品牙醫診所", "address": "新北市板橋區中山路二段106號1、2樓及108號1、2樓", "phone": "02-89515000", "dentists": 4, "lng": 121.47582, "lat": 25.01762, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-42", "cat": "clinic", "zone": "府中／後埔", "name": "呂忠孝牙醫診所", "address": "新北市板橋區忠孝路一七七號", "phone": "02-9532574", "dentists": 3, "lng": 121.46424, "lat": 25.00358, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-43", "cat": "clinic", "zone": "府中／後埔", "name": "遠東牙醫診所", "address": "新北市板橋區館前東路104號1、2樓", "phone": "02-29566132", "dentists": 2, "lng": 121.45923, "lat": 25.01068, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-44", "cat": "clinic", "zone": "江子翠", "name": "建國牙醫診所", "address": "新北市板橋區長江路二段280－13號1樓", "phone": "02-2539637", "dentists": 1, "lng": 121.46919, "lat": 25.02643, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-45", "cat": "clinic", "zone": "亞東／浮洲", "name": "智群牙醫診所", "address": "新北市板橋區四川路一段286巷3號(1樓)", "phone": "02-9593738", "dentists": 3, "lng": 121.45395, "lat": 24.99498, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-46", "cat": "clinic", "zone": "新埔／致理", "name": "大學牙醫診所", "address": "新北市板橋區裕民街一０八號一樓", "phone": "02-22592227", "dentists": 1, "lng": 121.46256, "lat": 25.02272, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-47", "cat": "clinic", "zone": "府中／後埔", "name": "偉新牙醫診所", "address": "新北市板橋區重慶路83號", "phone": "02-29554569", "dentists": 1, "lng": 121.46259, "lat": 25.00288, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-48", "cat": "clinic", "zone": "溪崑地區", "name": "正安牙醫診所", "address": "新北市板橋區金門街249號", "phone": "02-26833868", "dentists": 2, "lng": 121.4321, "lat": 24.99702, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-49", "cat": "clinic", "zone": "江子翠", "name": "新埔牙醫診所", "address": "新北市板橋區文化路二段17號", "phone": "", "dentists": 2, "lng": 121.47015, "lat": 25.02791, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-50", "cat": "clinic", "zone": "府中／後埔", "name": "京品牙醫診所", "address": "新北市板橋區忠孝路97號", "phone": "02-29642667", "dentists": 3, "lng": 121.46433, "lat": 25.00584, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-51", "cat": "clinic", "zone": "新埔／致理", "name": "嘉呈牙醫診所", "address": "新北市板橋區陽明街35號(1樓)", "phone": "02-22587123", "dentists": 2, "lng": 121.46665, "lat": 25.02519, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-52", "cat": "clinic", "zone": "新埔／致理", "name": "東暘牙醫診所", "address": "新北市板橋區雨農路30號1樓．32號1樓，32號2樓", "phone": "02-82586868", "dentists": 5, "lng": 121.46282, "lat": 25.02554, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-53", "cat": "clinic", "zone": "府中／後埔", "name": "晨軒牙醫診所", "address": "新北市板橋區館前西路98號", "phone": "02-29672930", "dentists": 3, "lng": 121.45766, "lat": 25.00638, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-54", "cat": "clinic", "zone": "府中／後埔", "name": "貴興牙醫診所", "address": "新北市板橋區貴興路80號1樓", "phone": "02-89511082", "dentists": 3, "lng": 121.46369, "lat": 25.00191, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-55", "cat": "clinic", "zone": "埔墘／三民", "name": "合美牙醫診所", "address": "新北市板橋區中山路二段99號1、2樓", "phone": "02-89642000", "dentists": 7, "lng": 121.47671, "lat": 25.01755, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 7 位）。"}, {"id": "c-56", "cat": "clinic", "zone": "溪崑地區", "name": "杏橋牙醫診所", "address": "新北市板橋區金門街295號1樓", "phone": "02-23563889", "dentists": 2, "lng": 121.43055, "lat": 24.99627, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-57", "cat": "clinic", "zone": "江子翠", "name": "康祐牙醫診所", "address": "新北市板橋區光武街17號1樓", "phone": "02-82533332", "dentists": 3, "lng": 121.46841, "lat": 25.02365, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-58", "cat": "clinic", "zone": "府中／後埔", "name": "喆品牙醫診所", "address": "新北市板橋區忠孝路55號1、2樓", "phone": "02-29552455", "dentists": 4, "lng": 121.46186, "lat": 25.00486, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-59", "cat": "clinic", "zone": "府中／後埔", "name": "華美牙醫診所", "address": "新北市板橋區民族路233號", "phone": "02-29593869", "dentists": 2, "lng": 121.46381, "lat": 25.00406, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-60", "cat": "clinic", "zone": "府中／後埔", "name": "府中牙科診所", "address": "新北市板橋區府中路121號", "phone": "02-9697269", "dentists": 2, "lng": 121.45657, "lat": 25.00829, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-61", "cat": "clinic", "zone": "府中／後埔", "name": "廖牙醫診所", "address": "新北市板橋區館前西路45號", "phone": "02-9611276", "dentists": 1, "lng": 121.45992, "lat": 25.00788, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-62", "cat": "clinic", "zone": "府中／後埔", "name": "民川牙科診所", "address": "新北市板橋區成都街二九號", "phone": "02-29571641", "dentists": 1, "lng": 121.45904, "lat": 25.01015, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-63", "cat": "clinic", "zone": "亞東／浮洲", "name": "旺福牙醫診所", "address": "新北市板橋區南雅南路2段158號1樓", "phone": "02-89663155", "dentists": 3, "lng": 121.45561, "lat": 24.99499, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-64", "cat": "clinic", "zone": "府中／後埔", "name": "靜思牙醫診所", "address": "新北市板橋區實踐路93巷10號1樓", "phone": "02-89518877", "dentists": 1, "lng": 121.46438, "lat": 25.00522, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-65", "cat": "clinic", "zone": "江子翠", "name": "海棠牙醫診所", "address": "新北市板橋區仁化街40號1樓", "phone": "02-22511246", "dentists": 2, "lng": 121.47475, "lat": 25.03004, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-66", "cat": "clinic", "zone": "溪崑地區", "name": "汎宇牙醫診所", "address": "新北市板橋區篤行路2段104號、106號(1~2樓)", "phone": "02-26818115", "dentists": 8, "lng": 121.43047, "lat": 24.99523, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 8 位）。"}, {"id": "c-67", "cat": "clinic", "zone": "新板特區", "name": "博暉牙醫診所", "address": "新北市板橋區中山路一段六十九號七樓之一", "phone": "02-9617877", "dentists": 1, "lng": 121.46221, "lat": 25.01293, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-68", "cat": "clinic", "zone": "府中／後埔", "name": "簡牙醫診所", "address": "新北市板橋區府中路88號", "phone": "02-29678455", "dentists": 1, "lng": 121.45757, "lat": 25.01067, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-69", "cat": "clinic", "zone": "江子翠", "name": "德聲牙醫診所", "address": "新北市板橋區文化路二段324號", "phone": "02-2532455", "dentists": 1, "lng": 121.47121, "lat": 25.02743, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-70", "cat": "clinic", "zone": "新埔／致理", "name": "慶安牙醫診所", "address": "新北市板橋區四維路137巷1弄1號1樓", "phone": "02-22528080", "dentists": 1, "lng": 121.46354, "lat": 25.02238, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-71", "cat": "clinic", "zone": "府中／後埔", "name": "寰宇牙醫診所", "address": "新北市板橋區南雅西路二段2號2F", "phone": "02-9664244", "dentists": 1, "lng": 121.46005, "lat": 25.00712, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-72", "cat": "clinic", "zone": "新埔／致理", "name": "鴻安牙醫診所", "address": "新北市板橋區萬板路308號(1樓)", "phone": "02-22514852", "dentists": 1, "lng": 121.46347, "lat": 25.0253, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-73", "cat": "clinic", "zone": "府中／後埔", "name": "天下牙醫診所", "address": "新北市板橋區後菜園街19號", "phone": "02-9682660", "dentists": 1, "lng": 121.45617, "lat": 25.00674, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-74", "cat": "clinic", "zone": "亞東／浮洲", "name": "聖潔牙醫診所", "address": "新北市板橋區華興街八三號一樓", "phone": "02-29550809", "dentists": 1, "lng": 121.45499, "lat": 24.99841, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-75", "cat": "clinic", "zone": "府中／後埔", "name": "海山牙醫聯合診所", "address": "新北市板橋區民族路231號", "phone": "02-9649538", "dentists": 2, "lng": 121.4632, "lat": 25.00385, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-76", "cat": "clinic", "zone": "府中／後埔", "name": "仁宏牙醫診所", "address": "新北市板橋區重慶路76巷6號", "phone": "02-29588088", "dentists": 1, "lng": 121.46445, "lat": 25.00588, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-77", "cat": "clinic", "zone": "新埔／致理", "name": "勇年牙醫診所", "address": "新北市板橋區文化路一段277號", "phone": "02-2570479", "dentists": 1, "lng": 121.46537, "lat": 25.02162, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-78", "cat": "clinic", "zone": "溪崑地區", "name": "玉林牙醫診所", "address": "新北市板橋區篤行路二段107號", "phone": "02-6825901", "dentists": 1, "lng": 121.43262, "lat": 24.99587, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-79", "cat": "clinic", "zone": "江子翠", "name": "浩明牙醫診所", "address": "新北市板橋區民治街52巷5弄1號1F", "phone": "02-22543192", "dentists": 1, "lng": 121.47483, "lat": 25.03067, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-80", "cat": "clinic", "zone": "府中／後埔", "name": "健和牙醫診所", "address": "新北市板橋區實踐路30號2樓", "phone": "02-29610242", "dentists": 13, "lng": 121.4624, "lat": 25.00235, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 13 位）。"}, {"id": "c-81", "cat": "clinic", "zone": "亞東／浮洲", "name": "惠康牙醫診所", "address": "新北市板橋區四川路一段359號", "phone": "02-9565561", "dentists": 2, "lng": 121.45422, "lat": 24.99847, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-82", "cat": "clinic", "zone": "新埔／致理", "name": "健倫牙醫診所", "address": "新北市板橋區莒光路157號", "phone": "02-22578246", "dentists": 2, "lng": 121.46655, "lat": 25.02443, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-83", "cat": "clinic", "zone": "溪崑地區", "name": "法華牙醫診所", "address": "新北市板橋區金門街301號", "phone": "02-28732397", "dentists": 2, "lng": 121.42968, "lat": 24.99514, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-84", "cat": "clinic", "zone": "江子翠", "name": "康喬牙醫診所", "address": "新北市板橋區懷德街181巷1號1樓．3號1樓", "phone": "02-22589946", "dentists": 1, "lng": 121.47151, "lat": 25.03033, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-85", "cat": "clinic", "zone": "亞東／浮洲", "name": "藝大美學牙醫診所", "address": "新北市板橋區龍興街8號(1樓)及11號(1樓)", "phone": "02-29605005", "dentists": 3, "lng": 121.44559, "lat": 25.0001, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-86", "cat": "clinic", "zone": "江子翠", "name": "宜聖牙醫診所", "address": "新北市板橋區吳鳳路50巷41號1樓", "phone": "02-22539882", "dentists": 1, "lng": 121.4742, "lat": 25.02988, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-87", "cat": "clinic", "zone": "府中／後埔", "name": "嘉得牙醫診所", "address": "新北市板橋區館前東路108號1樓及2樓", "phone": "02-29569933", "dentists": 7, "lng": 121.45601, "lat": 25.00634, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 7 位）。"}, {"id": "c-88", "cat": "clinic", "zone": "府中／後埔", "name": "杏福牙醫診所", "address": "新北市板橋區國光路181號1樓及夾層", "phone": "02-29655345", "dentists": 1, "lng": 121.4586, "lat": 25.0079, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-89", "cat": "clinic", "zone": "埔墘／三民", "name": "精英美學牙醫診所", "address": "新北市板橋區中山路2段84-4號1樓、2樓", "phone": "02-89647016", "dentists": 1, "lng": 121.47707, "lat": 25.01711, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-90", "cat": "clinic", "zone": "新埔／致理", "name": "亮白牙醫診所", "address": "新北市板橋區四維路119號(1樓)", "phone": "02-22586808", "dentists": 2, "lng": 121.46513, "lat": 25.02432, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-91", "cat": "clinic", "zone": "新板特區", "name": "日煦牙醫診所", "address": "新北市板橋區民權路210號1、2樓", "phone": "02-82752838", "dentists": 3, "lng": 121.45843, "lat": 25.01482, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-92", "cat": "clinic", "zone": "府中／後埔", "name": "健哲牙醫診所", "address": "新北市板橋區重慶路239號(1樓)", "phone": "02-29636026", "dentists": 3, "lng": 121.46255, "lat": 25.00288, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-93", "cat": "clinic", "zone": "新板特區", "name": "向日葵美學牙醫診所", "address": "新北市板橋區文化路一段181號1~2樓", "phone": "02-29670000", "dentists": 1, "lng": 121.46549, "lat": 25.01475, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-94", "cat": "clinic", "zone": "新板特區", "name": "精品牙醫診所", "address": "新北市板橋區漢生東路293號1樓及2樓", "phone": "02-29538476", "dentists": 2, "lng": 121.46557, "lat": 25.01464, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-95", "cat": "clinic", "zone": "新埔／致理", "name": "艾美牙醫診所", "address": "新北市板橋區莒光路21號1、2樓", "phone": "02-82510002", "dentists": 6, "lng": 121.4647, "lat": 25.02595, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-96", "cat": "clinic", "zone": "江子翠", "name": "東壕牙醫診所", "address": "新北市板橋區文化路2段241號1、2樓", "phone": "02-22542287", "dentists": 6, "lng": 121.47275, "lat": 25.02739, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-97", "cat": "clinic", "zone": "新板特區", "name": "樂真牙醫診所", "address": "新北市板橋區新民街29號1樓及2樓", "phone": "02-29554007", "dentists": 1, "lng": 121.46566, "lat": 25.01592, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-98", "cat": "clinic", "zone": "江子翠", "name": "樂惟牙醫診所", "address": "新北市板橋區雙十路二段72號1、2樓", "phone": "02-22505066", "dentists": 3, "lng": 121.47126, "lat": 25.02953, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-99", "cat": "clinic", "zone": "新埔／致理", "name": "康祐臻品牙醫診所", "address": "新北市板橋區民生路3段32之1號(1樓)", "phone": "02-82536036", "dentists": 1, "lng": 121.46933, "lat": 25.02438, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-100", "cat": "clinic", "zone": "新埔／致理", "name": "潔品牙醫聯合診所", "address": "新北市板橋區文化路一段359號1、2、3、4樓", "phone": "02-22598811", "dentists": 8, "lng": 121.46734, "lat": 25.02355, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 8 位）。"}, {"id": "c-101", "cat": "clinic", "zone": "溪崑地區", "name": "德恩牙醫診所", "address": "新北市板橋區金門街54號1樓及夾層", "phone": "02-26866316", "dentists": 1, "lng": 121.42946, "lat": 24.99719, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-102", "cat": "clinic", "zone": "府中／後埔", "name": "潘牙醫診所", "address": "新北市板橋區北門街56號2F", "phone": "02-9692328", "dentists": 1, "lng": 121.45846, "lat": 25.00799, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-103", "cat": "clinic", "zone": "埔墘／三民", "name": "忠丞牙醫診所", "address": "新北市板橋區中山路二段四○八號", "phone": "02-29585820", "dentists": 3, "lng": 121.47917, "lat": 25.01664, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-104", "cat": "clinic", "zone": "新埔／致理", "name": "蔡進富牙醫診所", "address": "新北市板橋區陽明街283號1樓", "phone": "02-22576535", "dentists": 1, "lng": 121.46357, "lat": 25.02499, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-105", "cat": "clinic", "zone": "新埔／致理", "name": "禾樺牙醫診所", "address": "新北市板橋區民生路三段123號1樓及2樓", "phone": "02-22588690", "dentists": 2, "lng": 121.46965, "lat": 25.02243, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-106", "cat": "clinic", "zone": "新板特區", "name": "邱慶來牙醫診所", "address": "新北市板橋區新民街7巷18之1號(2樓)", "phone": "02-29662000", "dentists": 2, "lng": 121.46532, "lat": 25.01631, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-107", "cat": "clinic", "zone": "新埔／致理", "name": "安信星曜牙醫診所", "address": "新北市板橋區陽明街16號1、2樓", "phone": "02-22596888", "dentists": 1, "lng": 121.46335, "lat": 25.02439, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-108", "cat": "clinic", "zone": "新埔／致理", "name": "麗緻美學牙醫診所", "address": "新北市板橋區文化路一段255號(1、2樓)", "phone": "02-82588028", "dentists": 2, "lng": 121.46483, "lat": 25.02199, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-109", "cat": "clinic", "zone": "府中／後埔", "name": "重慶牙醫診所", "address": "新北市板橋區重慶路205號1、2樓", "phone": "02-29551999", "dentists": 6, "lng": 121.46273, "lat": 25.00354, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-110", "cat": "clinic", "zone": "府中／後埔", "name": "馬太牙醫診所", "address": "新北市板橋區中正路二三四號之一", "phone": "02-29679982", "dentists": 1, "lng": 121.45493, "lat": 25.01551, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-111", "cat": "clinic", "zone": "埔墘／三民", "name": "東華牙醫診所", "address": "新北市板橋區中山路二段二００號", "phone": "02-29620089", "dentists": 3, "lng": 121.47942, "lat": 25.01358, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-112", "cat": "clinic", "zone": "新埔／致理", "name": "得雅牙醫診所", "address": "新北市板橋區新海路64號1、2樓，68號1樓", "phone": "02-22538890", "dentists": 7, "lng": 121.46258, "lat": 25.02373, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 7 位）。"}, {"id": "c-113", "cat": "clinic", "zone": "府中／後埔", "name": "玉山牙醫診所", "address": "新北市板橋區中正路265號", "phone": "02-9680110", "dentists": 2, "lng": 121.454, "lat": 25.01393, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-114", "cat": "clinic", "zone": "新板特區", "name": "潔美牙醫診所", "address": "新北市板橋區漢生東路281號1樓．2樓．283號1樓．2樓", "phone": "02-89641919", "dentists": 4, "lng": 121.46408, "lat": 25.01489, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-115", "cat": "clinic", "zone": "江子翠", "name": "御品牙醫診所", "address": "新北市板橋區長江路二段165、167號1樓及(夾層)", "phone": "02-82582880", "dentists": 7, "lng": 121.46821, "lat": 25.02516, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 7 位）。"}, {"id": "c-116", "cat": "clinic", "zone": "新板特區", "name": "信安牙醫診所", "address": "新北市板橋區中山路1段267號(1、2樓)", "phone": "02-89521557", "dentists": 4, "lng": 121.46276, "lat": 25.00973, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-117", "cat": "clinic", "zone": "新板特區", "name": "台達牙醫診所", "address": "新北市板橋區文化路一段一三四號", "phone": "02-82512311", "dentists": 1, "lng": 121.46259, "lat": 25.01461, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-118", "cat": "clinic", "zone": "府中／後埔", "name": "蔡牙醫診所", "address": "新北市板橋區南雅南路1段23號1樓", "phone": "02-9686257", "dentists": 3, "lng": 121.4569, "lat": 25.00832, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-119", "cat": "clinic", "zone": "府中／後埔", "name": "浩恩牙醫診所", "address": "新北市板橋區中正路206號1、2樓", "phone": "02-29676802", "dentists": 1, "lng": 121.45469, "lat": 25.01297, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-120", "cat": "clinic", "zone": "亞東／浮洲", "name": "美麗浮洲牙醫診所", "address": "新北市板橋區大觀路二段163巷32號1樓", "phone": "02-82751998", "dentists": 1, "lng": 121.44675, "lat": 25.00004, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-121", "cat": "clinic", "zone": "亞東／浮洲", "name": "展揚牙醫診所", "address": "新北市板橋區南雅南路二段144巷68號1、2樓", "phone": "02-89678998", "dentists": 1, "lng": 121.4564, "lat": 24.99639, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-122", "cat": "clinic", "zone": "亞東／浮洲", "name": "莫札特牙醫診所", "address": "新北市板橋區合宜路91號(1樓)", "phone": "02-29670682", "dentists": 3, "lng": 121.44385, "lat": 24.99909, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-123", "cat": "clinic", "zone": "埔墘／三民", "name": "精英牙醫診所", "address": "新北市板橋區中山路2段84-4號1樓、2樓", "phone": "", "dentists": 2, "lng": 121.47662, "lat": 25.01383, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-124", "cat": "clinic", "zone": "新埔／致理", "name": "長殷牙醫診所", "address": "新北市板橋區陽明街46-1號1樓", "phone": "02-22545858", "dentists": 3, "lng": 121.46488, "lat": 25.0237, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-125", "cat": "clinic", "zone": "亞東／浮洲", "name": "牙醫先生牙醫診所", "address": "新北市板橋區信義路14號(1樓、2樓)", "phone": "02-89662818", "dentists": 6, "lng": 121.454, "lat": 24.99662, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-126", "cat": "clinic", "zone": "江子翠", "name": "優客牙醫診所", "address": "新北市板橋區吳鳳路17-1號(1樓)", "phone": "02-82522500", "dentists": 2, "lng": 121.47113, "lat": 25.02915, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-127", "cat": "clinic", "zone": "溪崑地區", "name": "辰宏牙醫診所", "address": "新北市板橋區溪北路二十五號一樓", "phone": "02-26864766", "dentists": 1, "lng": 121.43335, "lat": 24.99588, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-128", "cat": "clinic", "zone": "江子翠", "name": "板橋雙十牙醫診所", "address": "新北市板橋區雙十路2段158號1樓及2樓", "phone": "02-22586565", "dentists": 5, "lng": 121.47098, "lat": 25.03219, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-129", "cat": "clinic", "zone": "新埔／致理", "name": "一心牙醫診所", "address": "新北市板橋區自由路22號(1樓)、22-1號(2樓)", "phone": "02-82581701", "dentists": 5, "lng": 121.46454, "lat": 25.02439, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-130", "cat": "clinic", "zone": "新埔／致理", "name": "偉恩牙醫診所", "address": "新北市板橋區裕民街109號(1樓)", "phone": "02-22586589", "dentists": 4, "lng": 121.46458, "lat": 25.02334, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-131", "cat": "clinic", "zone": "府中／後埔", "name": "揚齡牙醫診所", "address": "新北市板橋區南雅西路二段98之4號", "phone": "02-9608104", "dentists": 1, "lng": 121.4599, "lat": 25.00985, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-132", "cat": "clinic", "zone": "府中／後埔", "name": "懷安牙醫診所", "address": "新北市板橋區國光路215號", "phone": "02-22515257", "dentists": 1, "lng": 121.45992, "lat": 25.00725, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-133", "cat": "clinic", "zone": "新板特區", "name": "泰民牙醫診所", "address": "新北市板橋區漢生西路23號", "phone": "02-9687686", "dentists": 1, "lng": 121.46551, "lat": 25.01377, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-134", "cat": "clinic", "zone": "府中／後埔", "name": "培源牙醫診所", "address": "新北市板橋區府中路100號", "phone": "02-9697939", "dentists": 1, "lng": 121.45962, "lat": 25.00879, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-135", "cat": "clinic", "zone": "府中／後埔", "name": "小林美學牙醫診所", "address": "新北市板橋區國光路187、189、189-1號2樓", "phone": "02-29686181", "dentists": 1, "lng": 121.45926, "lat": 25.0076, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-136", "cat": "clinic", "zone": "埔墘／三民", "name": "中心牙醫診所", "address": "新北市板橋區中山路二段308號", "phone": "02-29515959", "dentists": 2, "lng": 121.47651, "lat": 25.01658, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-137", "cat": "clinic", "zone": "江子翠", "name": "全安牙醫診所", "address": "新北市板橋區雙十路三段35號", "phone": "02-22506938", "dentists": 4, "lng": 121.47452, "lat": 25.03068, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-138", "cat": "clinic", "zone": "新埔／致理", "name": "昱盛牙醫診所", "address": "新北市板橋區英士路四十三號", "phone": "02-22542378", "dentists": 1, "lng": 121.46502, "lat": 25.02571, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-139", "cat": "clinic", "zone": "府中／後埔", "name": "環球美學牙醫診所", "address": "新北市板橋區民安街28號2樓", "phone": "02-29531668", "dentists": 2, "lng": 121.46212, "lat": 25.00508, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-140", "cat": "highlight", "zone": "府中／後埔", "name": "大原牙醫診所", "address": "新北市板橋區民族路97號1樓", "phone": "02-29515339", "dentists": 2, "lng": 121.4648, "lat": 25.0062, "highlight": true, "note": "★ 特別標注診所｜週一三五早午診、週二四午晚診、週六早診（建議看診前先致電預約）。"}, {"id": "c-141", "cat": "clinic", "zone": "新板特區", "name": "史丹佛牙醫診所", "address": "新北市板橋區新府路1之2號2樓", "phone": "02-29530266", "dentists": 4, "lng": 121.46549, "lat": 25.01523, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-142", "cat": "clinic", "zone": "埔墘／三民", "name": "智中牙醫診所", "address": "新北市板橋區中山路二段166號", "phone": "02-9648215", "dentists": 1, "lng": 121.47752, "lat": 25.01638, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-143", "cat": "clinic", "zone": "溪崑地區", "name": "德全牙醫診所", "address": "新北市板橋區篤行路二段七十八號一、二樓", "phone": "02-26876606", "dentists": 2, "lng": 121.42946, "lat": 24.99648, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-144", "cat": "clinic", "zone": "府中／後埔", "name": "品安牙醫診所", "address": "新北市板橋區重慶路171號(1樓)", "phone": "02-29598969", "dentists": 2, "lng": 121.46374, "lat": 25.00406, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-145", "cat": "clinic", "zone": "江子翠", "name": "江翠牙醫診所", "address": "新北市板橋區雙十路二段165號1、2樓", "phone": "02-22552033", "dentists": 1, "lng": 121.47493, "lat": 25.02929, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-146", "cat": "clinic", "zone": "新板特區", "name": "鼎吉牙醫診所", "address": "新北市板橋區漢生東路173號1樓", "phone": "02-29637777", "dentists": 5, "lng": 121.46534, "lat": 25.01638, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-147", "cat": "clinic", "zone": "新板特區", "name": "翰生牙醫診所", "address": "新北市板橋區漢生西路71號", "phone": "02-22581489", "dentists": 1, "lng": 121.46208, "lat": 25.01361, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-148", "cat": "clinic", "zone": "府中／後埔", "name": "子欽牙醫診所", "address": "新北市板橋區大智街十五號", "phone": "02-29691908", "dentists": 1, "lng": 121.4572, "lat": 25.00879, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-149", "cat": "clinic", "zone": "府中／後埔", "name": "史書華牙醫診所", "address": "新北市板橋區民安街30號2樓", "phone": "02-29531670", "dentists": 1, "lng": 121.46137, "lat": 25.00465, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-150", "cat": "clinic", "zone": "江子翠", "name": "欣采美學牙醫診所", "address": "新北市板橋區文聖街176、178號(1樓)", "phone": "02-22555313", "dentists": 6, "lng": 121.47073, "lat": 25.03248, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 6 位）。"}, {"id": "c-151", "cat": "clinic", "zone": "江子翠", "name": "良鴻牙醫診所", "address": "新北市板橋區仁化街八七號一樓", "phone": "02-22537835", "dentists": 1, "lng": 121.47491, "lat": 25.02836, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-152", "cat": "clinic", "zone": "江子翠", "name": "頂好牙醫診所", "address": "新北市板橋區懷德街123號", "phone": "02-2530276", "dentists": 1, "lng": 121.47495, "lat": 25.03181, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-153", "cat": "clinic", "zone": "新埔／致理", "name": "聖恩牙醫診所", "address": "新北市板橋區莒光路74號1樓", "phone": "02-22528341", "dentists": 2, "lng": 121.46511, "lat": 25.02307, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-154", "cat": "clinic", "zone": "新埔／致理", "name": "舒活牙醫診所", "address": "新北市板橋區四維路227號1、2樓", "phone": "02-82596651", "dentists": 7, "lng": 121.46536, "lat": 25.02574, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 7 位）。"}, {"id": "c-155", "cat": "clinic", "zone": "新埔／致理", "name": "冠德牙醫診所", "address": "新北市板橋區陽明街5號1樓", "phone": "02-22565830", "dentists": 1, "lng": 121.46436, "lat": 25.02461, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-156", "cat": "clinic", "zone": "江子翠", "name": "晴天牙醫診所", "address": "新北市板橋區文聖街23號及25號1樓", "phone": "02-22516910", "dentists": 3, "lng": 121.47389, "lat": 25.02927, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-157", "cat": "clinic", "zone": "江子翠", "name": "板橋現代牙醫診所", "address": "新北市板橋區雙十路二段一一八號一、二樓", "phone": "02-22508288", "dentists": 1, "lng": 121.47081, "lat": 25.02872, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-158", "cat": "clinic", "zone": "新埔／致理", "name": "麗晶牙醫診所", "address": "新北市板橋區民生路二段238號1~4樓", "phone": "02-22572667", "dentists": 2, "lng": 121.46679, "lat": 25.02415, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-159", "cat": "clinic", "zone": "亞東／浮洲", "name": "大觀牙醫診所", "address": "新北市板橋區龍興街71巷6號", "phone": "02-29605383", "dentists": 1, "lng": 121.44344, "lat": 25.00221, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-160", "cat": "clinic", "zone": "溪崑地區", "name": "品皓牙醫診所", "address": "新北市板橋區溪城路85號1樓及2樓", "phone": "02-26853099", "dentists": 3, "lng": 121.43228, "lat": 24.99616, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-161", "cat": "clinic", "zone": "府中／後埔", "name": "佳園牙醫診所", "address": "新北市板橋區實踐路159號1、2樓", "phone": "02-89512128", "dentists": 2, "lng": 121.46519, "lat": 25.00343, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-162", "cat": "clinic", "zone": "府中／後埔", "name": "東北牙醫診所", "address": "新北市板橋區忠孝路213號1、2樓", "phone": "02-29567177", "dentists": 2, "lng": 121.46253, "lat": 25.00462, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-163", "cat": "clinic", "zone": "江子翠", "name": "恩美牙醫診所", "address": "新北市板橋區仁化街42巷7號1樓", "phone": "02-22587098", "dentists": 2, "lng": 121.47418, "lat": 25.0299, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-164", "cat": "clinic", "zone": "府中／後埔", "name": "後站徐牙醫診所", "address": "新北市板橋區忠孝路106號", "phone": "02-29615681", "dentists": 1, "lng": 121.46198, "lat": 25.00323, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-165", "cat": "clinic", "zone": "新板特區", "name": "新板耀美牙醫診所", "address": "新北市板橋區文化路1段85號1、2樓", "phone": "02-27722518", "dentists": 3, "lng": 121.46288, "lat": 25.01479, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-166", "cat": "clinic", "zone": "府中／後埔", "name": "卓群牙醫診所", "address": "新北市板橋區中正路31號1樓及地下室", "phone": "02-29676965", "dentists": 2, "lng": 121.455, "lat": 25.01508, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-167", "cat": "clinic", "zone": "新板特區", "name": "薪馨牙醫診所", "address": "新北市板橋區文化路一段七號一、二樓", "phone": "02-89658960", "dentists": 1, "lng": 121.4653, "lat": 25.01442, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-168", "cat": "clinic", "zone": "府中／後埔", "name": "典揚牙醫診所", "address": "新北市板橋區國慶路161號（1樓）", "phone": "02-29551000", "dentists": 5, "lng": 121.46554, "lat": 25.00588, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 5 位）。"}, {"id": "c-169", "cat": "clinic", "zone": "亞東／浮洲", "name": "星皓牙醫診所", "address": "新北市板橋區四川路一段277號1、2樓", "phone": "02-29645550", "dentists": 4, "lng": 121.45296, "lat": 24.99542, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-170", "cat": "clinic", "zone": "亞東／浮洲", "name": "國新德威牙醫診所", "address": "新北市板橋區四川路一段253號1樓", "phone": "02-29514059", "dentists": 3, "lng": 121.45354, "lat": 24.99505, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-171", "cat": "clinic", "zone": "江子翠", "name": "康維牙醫診所", "address": "新北市板橋區文化路2段336號(1、2樓)", "phone": "02-82536686", "dentists": 4, "lng": 121.47026, "lat": 25.02833, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-172", "cat": "clinic", "zone": "江子翠", "name": "晶耀牙醫診所", "address": "新北市板橋區文化路2段182巷3弄46-3號1樓、2樓", "phone": "02-22510930", "dentists": 3, "lng": 121.47251, "lat": 25.02763, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-173", "cat": "clinic", "zone": "江子翠", "name": "揚名牙醫診所", "address": "新北市板橋區長江路二段236號", "phone": "02-2535259", "dentists": 1, "lng": 121.46983, "lat": 25.02628, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-174", "cat": "clinic", "zone": "府中／後埔", "name": "双安牙醫診所", "address": "新北市板橋區館前西路150之1號", "phone": "02-9662062", "dentists": 1, "lng": 121.45639, "lat": 25.0096, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-175", "cat": "clinic", "zone": "江子翠", "name": "松柏牙醫診所", "address": "新北市板橋區松柏街41號", "phone": "02-82525051", "dentists": 1, "lng": 121.47176, "lat": 25.03264, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-176", "cat": "clinic", "zone": "府中／後埔", "name": "光仁牙醫診所", "address": "新北市板橋區中正路234號", "phone": "02-22721045", "dentists": 1, "lng": 121.45567, "lat": 25.0136, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-177", "cat": "clinic", "zone": "府中／後埔", "name": "霖佳華苑牙醫診所", "address": "新北市板橋區廣和街68、70號1樓及夾層", "phone": "02-29591991", "dentists": 4, "lng": 121.4648, "lat": 25.00504, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-178", "cat": "clinic", "zone": "府中／後埔", "name": "兆祥牙醫診所", "address": "新北市板橋區中正路233號1、2樓", "phone": "02-9671981", "dentists": 2, "lng": 121.4558, "lat": 25.01178, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-179", "cat": "clinic", "zone": "新板特區", "name": "板橋蒔美牙醫診所", "address": "新北市板橋區區運路28號1樓、2樓", "phone": "02-29511055", "dentists": 4, "lng": 121.46523, "lat": 25.01543, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-180", "cat": "clinic", "zone": "新板特區", "name": "大林牙醫診所", "address": "新北市板橋區文化路一段三號2F", "phone": "02-9683666", "dentists": 1, "lng": 121.46238, "lat": 25.01334, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-181", "cat": "clinic", "zone": "江子翠", "name": "惟美牙醫診所", "address": "新北市板橋區雙十路二段6號1樓", "phone": "02-22554502", "dentists": 2, "lng": 121.47481, "lat": 25.03147, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-182", "cat": "clinic", "zone": "新埔／致理", "name": "益群牙醫診所", "address": "新北市板橋區四維路179號", "phone": "02-2598351", "dentists": 1, "lng": 121.46404, "lat": 25.02351, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-183", "cat": "clinic", "zone": "亞東／浮洲", "name": "森凡牙醫診所", "address": "新北市板橋區四川路一段149號(1、2樓)", "phone": "02-29506069", "dentists": 2, "lng": 121.45296, "lat": 24.998, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-184", "cat": "clinic", "zone": "新板特區", "name": "絕美牙醫診所", "address": "新北市板橋區文化路1段138號1樓、2樓", "phone": "02-22573300", "dentists": 4, "lng": 121.46592, "lat": 25.01632, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-185", "cat": "clinic", "zone": "新板特區", "name": "誠信牙醫診所", "address": "新北市板橋區文化路一段一二五號", "phone": "02-29651179", "dentists": 1, "lng": 121.46234, "lat": 25.01695, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-186", "cat": "clinic", "zone": "新埔／致理", "name": "新優植牙醫診所", "address": "新北市板橋區民生路二段249號2樓", "phone": "02-82582380", "dentists": 1, "lng": 121.46883, "lat": 25.02371, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-187", "cat": "clinic", "zone": "新板特區", "name": "謙岳美學牙醫診所", "address": "新北市板橋區中山路一段263號1~3樓", "phone": "02-29555500", "dentists": 3, "lng": 121.46366, "lat": 25.01299, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-188", "cat": "clinic", "zone": "新板特區", "name": "絕美板橋牙醫診所", "address": "新北市板橋區文化路一段108、110號1、2樓", "phone": "02-22579900", "dentists": 1, "lng": 121.46513, "lat": 25.01662, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-189", "cat": "clinic", "zone": "埔墘／三民", "name": "明新牙醫診所", "address": "新北市板橋區三民路二段35巷3號(1樓)", "phone": "02-29645828", "dentists": 1, "lng": 121.47856, "lat": 25.01734, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-190", "cat": "clinic", "zone": "新板特區", "name": "光玥牙醫診所", "address": "新北市板橋區民權路216號1~3樓", "phone": "02-89658002", "dentists": 4, "lng": 121.45986, "lat": 25.01168, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 4 位）。"}, {"id": "c-191", "cat": "clinic", "zone": "江子翠", "name": "詠心牙醫診所", "address": "新北市板橋區文化路二段41號1~4樓", "phone": "02-22521199", "dentists": 3, "lng": 121.47348, "lat": 25.02741, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-192", "cat": "clinic", "zone": "府中／後埔", "name": "今日牙醫診所", "address": "新北市板橋區北門街30號", "phone": "02-29601398", "dentists": 1, "lng": 121.46015, "lat": 25.00865, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-193", "cat": "clinic", "zone": "府中／後埔", "name": "瑞安牙醫診所", "address": "新北市板橋區大智街73號1樓", "phone": "02-9670314", "dentists": 1, "lng": 121.45928, "lat": 25.00764, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-194", "cat": "clinic", "zone": "亞東／浮洲", "name": "瑞億牙醫診所", "address": "新北市板橋區德興街37巷20號1樓", "phone": "02-89667704", "dentists": 1, "lng": 121.45646, "lat": 24.99887, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-195", "cat": "clinic", "zone": "新板特區", "name": "日麗牙醫診所", "address": "新北市板橋區中山路一段30號1樓", "phone": "02-29549649", "dentists": 3, "lng": 121.46411, "lat": 25.01155, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-196", "cat": "clinic", "zone": "府中／後埔", "name": "嘉品牙醫診所", "address": "新北市板橋區大仁街70號1樓", "phone": "02-29650116", "dentists": 1, "lng": 121.45682, "lat": 25.01, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-197", "cat": "clinic", "zone": "府中／後埔", "name": "久美牙醫診所", "address": "新北市板橋區國光路63號(1樓)", "phone": "02-22721095", "dentists": 1, "lng": 121.45644, "lat": 25.00932, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-198", "cat": "clinic", "zone": "江子翠", "name": "英倫牙醫診所", "address": "新北市板橋區文化路二段237號1、2樓", "phone": "02-82571818", "dentists": 2, "lng": 121.47267, "lat": 25.03083, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-199", "cat": "clinic", "zone": "江子翠", "name": "芯悦牙醫診所", "address": "新北市板橋區文化路二段333號1樓", "phone": "02-22532036", "dentists": 2, "lng": 121.47067, "lat": 25.03021, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 2 位）。"}, {"id": "c-200", "cat": "clinic", "zone": "新埔／致理", "name": "尊榮悠陽牙醫診所", "address": "新北市板橋區陽明街110號1、2樓", "phone": "02-22540002", "dentists": 3, "lng": 121.46388, "lat": 25.02161, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 3 位）。"}, {"id": "c-201", "cat": "clinic", "zone": "亞東／浮洲", "name": "誠新牙醫診所", "address": "新北市板橋區四川路二段243號1樓", "phone": "02-89666196", "dentists": 1, "lng": 121.45485, "lat": 24.99506, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}, {"id": "c-202", "cat": "clinic", "zone": "江子翠", "name": "至維牙醫診所", "address": "新北市板橋區莊敬路229號1樓", "phone": "02-22563995", "dentists": 1, "lng": 121.46822, "lat": 25.02749, "highlight": false, "note": "健保特約牙醫診所（登錄牙醫師 1 位）。"}];
+
+    const MRT_STATIONS = [
+      { name: "江子翠站", lng: 121.4724, lat: 25.0301 },
+      { name: "新埔站", lng: 121.4683, lat: 25.0237 },
+      { name: "板橋站", lng: 121.4637, lat: 25.0143 },
+      { name: "府中站", lng: 121.4594, lat: 25.0085 },
+      { name: "亞東醫院站", lng: 121.4525, lat: 24.9983 }
+    ];
+
+    const STYLE_URLS = {
+      "dark": "https://tiles.openfreemap.org/styles/dark",
+      "liberty": "https://tiles.openfreemap.org/styles/liberty",
+      "positron": "https://tiles.openfreemap.org/styles/positron",
+      "arcgis-street": {
+        version: 8,
+        glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+        sources: {
+          "arcgis-street": {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            attribution: "Esri, OpenStreetMap"
+          }
+        },
+        layers: [{ id: "arcgis-street-layer", type: "raster", source: "arcgis-street" }]
+      },
+      "arcgis-sat": {
+        version: 8,
+        glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+        sources: {
+          "arcgis-sat": {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            attribution: "Esri, Maxar"
+          }
+        },
+        layers: [{ id: "arcgis-sat-layer", type: "raster", source: "arcgis-sat" }]
+      }
+    };
+
+    const state = {
+      cat: "all",
+      zone: "all",
+      query: "",
+      is3D: true,
+      labelMode: "all",
+      currentStyle: "dark",
+      selectedId: null,
+      usingFallback: false,
+      filtered: DENTAL_UNITS.slice()
+    };
+
+    let map = null;
+    let pulseTimer = null;
+    let fallbackView = { cx: 121.4635, cy: 25.0125, scale: 18500, pitch: 0.56, dragging: false, lx: 0, ly: 0 };
+
+    function getFilteredUnits() {
+      const q = state.query.trim().toLowerCase();
+      return DENTAL_UNITS.filter(u => {
+        if (state.cat !== "all" && u.cat !== state.cat) return false;
+        if (state.zone !== "all" && u.zone !== state.zone) return false;
+        if (q) {
+          const hay = (u.name + " " + u.address + " " + u.phone + " " + u.zone).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }).sort((a, b) => (b.highlight ? 1 : 0) - (a.highlight ? 1 : 0));
+    }
+
+    function unitsToGeoJSON(units) {
+      return {
+        type: "FeatureCollection",
+        features: units.map(u => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [u.lng, u.lat] },
+          properties: {
+            id: u.id,
+            name: u.name,
+            cat: u.cat,
+            zone: u.zone,
+            highlight: u.highlight ? 1 : 0
+          }
+        }))
+      };
+    }
+
+    function unitsToBuildingFootprints(units) {
+      return {
+        type: "FeatureCollection",
+        features: units.map(u => {
+          const dLng = u.cat === "hospital" ? 0.00038 : (u.highlight ? 0.00024 : 0.00015);
+          const dLat = u.cat === "hospital" ? 0.00032 : (u.highlight ? 0.00020 : 0.00013);
+          const h = u.cat === "hospital" ? 48 : (u.highlight ? 32 : 16 + ((u.dentists || 1) % 5) * 3);
+          return {
+            type: "Feature",
+            geometry: {
+              type: "Polygon",
+              coordinates: [[
+                [u.lng - dLng, u.lat - dLat],
+                [u.lng + dLng, u.lat - dLat],
+                [u.lng + dLng, u.lat + dLat],
+                [u.lng - dLng, u.lat + dLat],
+                [u.lng - dLng, u.lat - dLat]
+              ]]
+            },
+            properties: {
+              id: u.id,
+              cat: u.cat,
+              height: h,
+              highlight: u.highlight ? 1 : 0
+            }
+          };
+        })
+      };
+    }
+
+    function openDetail(u) {
+      if (!u) return;
+      state.selectedId = u.id;
+      const card = document.getElementById("detail-card");
+      const badge = document.getElementById("detail-badge");
+      if (u.highlight) {
+        badge.textContent = "★ 特別標注診所";
+        badge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400 text-slate-950";
+      } else if (u.cat === "hospital") {
+        badge.textContent = "醫院牙科部";
+        badge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500 text-white";
+      } else {
+        badge.textContent = "板橋牙醫診所";
+        badge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40";
+      }
+      document.getElementById("detail-zone").textContent = u.zone;
+      document.getElementById("detail-name").textContent = u.name;
+      document.getElementById("detail-addr").textContent = u.address;
+      const phoneEl = document.getElementById("detail-phone");
+      phoneEl.textContent = u.phone || "請洽院所";
+      phoneEl.href = u.phone ? "tel:" + u.phone.replace(/[^0-9+]/g, "") : "#";
+      document.getElementById("detail-dentists").textContent = (u.dentists || 1) + " 位執業醫師";
+      const noteWrap = document.getElementById("detail-note-wrap");
+      if (u.note) {
+        noteWrap.textContent = u.note;
+        noteWrap.classList.remove("hidden");
+      } else {
+        noteWrap.classList.add("hidden");
+      }
+      const q = encodeURIComponent(u.name + " " + u.address);
+      document.getElementById("detail-gmaps").href = "https://www.google.com/maps/search/?api=1&query=" + q;
+      document.getElementById("detail-osm").href = "https://www.openstreetmap.org/?mlat=" + u.lat + "&mlon=" + u.lng + "#map=18/" + u.lat + "/" + u.lng;
+      card.classList.remove("hidden");
+      if (state.usingFallback) drawFallback();
+    }
+
+    function flyToUnit(u) {
+      if (!u) return;
+      openDetail(u);
+      if (map && !state.usingFallback) {
+        map.flyTo({
+          center: [u.lng, u.lat],
+          zoom: u.highlight ? 16.8 : 16.2,
+          pitch: state.is3D ? 58 : 0,
+          bearing: u.highlight ? -18 : -10,
+          duration: 1100
+        });
+      } else {
+        fallbackView.cx = u.lng;
+        fallbackView.cy = u.lat;
+        fallbackView.scale = 52000;
+        drawFallback();
+      }
+    }
+
+    function renderDrawer() {
+      const listEl = document.getElementById("drawer-list");
+      document.getElementById("drawer-count").textContent = String(state.filtered.length);
+      if (!state.filtered.length) {
+        listEl.innerHTML = '<div class="text-center text-xs text-slate-400 py-8">找不到符合條件的板橋牙科醫療單位</div>';
+        return;
+      }
+      listEl.innerHTML = state.filtered.map(u => {
+        const dotClass = u.highlight ? "bg-amber-400" : (u.cat === "hospital" ? "bg-rose-400" : "bg-sky-400");
+        const ringClass = u.highlight ? "border-amber-400/50 bg-amber-500/10" : "border-slate-700/60 bg-slate-900/60 hover:bg-slate-800/80";
+        return '<button type="button" data-uid="' + u.id + '" class="drawer-item w-full text-left p-2.5 rounded-xl border ' + ringClass + ' transition flex items-start gap-2">' +
+          '<span class="w-2.5 h-2.5 rounded-full ' + dotClass + ' mt-1 shrink-0"></span>' +
+          '<div class="min-w-0 flex-1">' +
+            '<div class="text-xs font-bold text-slate-100 truncate">' + (u.highlight ? "★ " : "") + u.name + '</div>' +
+            '<div class="text-[10px] text-slate-400 truncate mt-0.5">' + u.address + '</div>' +
+            '<div class="text-[10px] text-slate-500 mt-0.5">' + u.zone + ' · ' + u.phone + '</div>' +
+          '</div>' +
+        '</button>';
+      }).join("");
+    }
+
+    function applyFilters() {
+      state.filtered = getFilteredUnits();
+      renderDrawer();
+      if (map && !state.usingFallback) {
+        const srcPts = map.getSource("dental-points");
+        const srcBldg = map.getSource("dental-buildings");
+        if (srcPts) srcPts.setData(unitsToGeoJSON(state.filtered));
+        if (srcBldg) srcBldg.setData(unitsToBuildingFootprints(state.filtered));
+      } else if (state.usingFallback) {
+        drawFallback();
+      }
+    }
+
+    function addOverlayLayers() {
+      if (!map) return;
+      if (pulseTimer) { clearInterval(pulseTimer); pulseTimer = null; }
+
+      if (!map.getSource("mrt-line")) {
+        map.addSource("mrt-line", {
+          type: "geojson",
+          data: {
+            type: "Feature",
+            geometry: { type: "LineString", coordinates: MRT_STATIONS.map(s => [s.lng, s.lat]) }
+          }
+        });
+      }
+      if (!map.getSource("mrt-stations")) {
+        map.addSource("mrt-stations", {
+          type: "geojson",
+          data: {
+            type: "FeatureCollection",
+            features: MRT_STATIONS.map(s => ({
+              type: "Feature",
+              geometry: { type: "Point", coordinates: [s.lng, s.lat] },
+              properties: { name: s.name }
+            }))
+          }
+        });
+      }
+      if (!map.getSource("dental-buildings")) {
+        map.addSource("dental-buildings", { type: "geojson", data: unitsToBuildingFootprints(state.filtered) });
+      }
+      if (!map.getSource("dental-points")) {
+        map.addSource("dental-points", { type: "geojson", data: unitsToGeoJSON(state.filtered) });
+      }
+
+      map.addLayer({
+        id: "dental-unit-3d",
+        type: "fill-extrusion",
+        source: "dental-buildings",
+        paint: {
+          "fill-extrusion-color": [
+            "case",
+            ["==", ["get", "highlight"], 1], "#f59e0b",
+            ["==", ["get", "cat"], "hospital"], "#e11d48",
+            "#1e3a5f"
+          ],
+          "fill-extrusion-height": ["get", "height"],
+          "fill-extrusion-base": 0,
+          "fill-extrusion-opacity": 0.72
+        }
+      });
+
+      map.addLayer({
+        id: "mrt-route-glow",
+        type: "line",
+        source: "mrt-line",
+        paint: { "line-color": "#3b82f6", "line-width": 7, "line-opacity": 0.25, "line-blur": 4 }
+      });
+      map.addLayer({
+        id: "mrt-route-line",
+        type: "line",
+        source: "mrt-line",
+        paint: { "line-color": "#60a5fa", "line-width": 2.5, "line-dasharray": [2, 1.5] }
+      });
+      map.addLayer({
+        id: "mrt-station-dots",
+        type: "circle",
+        source: "mrt-stations",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#1d4ed8",
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#93c5fd"
+        }
+      });
+      map.addLayer({
+        id: "mrt-station-labels",
+        type: "symbol",
+        source: "mrt-stations",
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 11,
+          "text-offset": [0, 1.2],
+          "text-anchor": "top"
+        },
+        paint: {
+          "text-color": "#93c5fd",
+          "text-halo-color": "#0b1120",
+          "text-halo-width": 1.5
+        }
+      });
+
+      map.addLayer({
+        id: "dental-glow",
+        type: "circle",
+        source: "dental-points",
+        paint: {
+          "circle-radius": [
+            "case",
+            ["==", ["get", "highlight"], 1], 24,
+            ["==", ["get", "cat"], "hospital"], 18,
+            12
+          ],
+          "circle-color": [
+            "case",
+            ["==", ["get", "highlight"], 1], "#fbbf24",
+            ["==", ["get", "cat"], "hospital"], "#fb7185",
+            "#38bdf8"
+          ],
+          "circle-opacity": [
+            "case",
+            ["==", ["get", "highlight"], 1], 0.52,
+            ["==", ["get", "cat"], "hospital"], 0.45,
+            0.38
+          ],
+          "circle-blur": 0.72
+        }
+      });
+
+      map.addLayer({
+        id: "dental-highlight-ring",
+        type: "circle",
+        source: "dental-points",
+        filter: ["==", ["get", "highlight"], 1],
+        paint: {
+          "circle-radius": 16,
+          "circle-color": "transparent",
+          "circle-stroke-width": 2.5,
+          "circle-stroke-color": "#fbbf24",
+          "circle-stroke-opacity": 0.9
+        }
+      });
+
+      map.addLayer({
+        id: "dental-dots",
+        type: "circle",
+        source: "dental-points",
+        paint: {
+          "circle-radius": [
+            "case",
+            ["==", ["get", "highlight"], 1], 9,
+            ["==", ["get", "cat"], "hospital"], 7.5,
+            5.2
+          ],
+          "circle-color": [
+            "case",
+            ["==", ["get", "highlight"], 1], "#fbbf24",
+            ["==", ["get", "cat"], "hospital"], "#fb7185",
+            "#38bdf8"
+          ],
+          "circle-stroke-width": [
+            "case",
+            ["==", ["get", "highlight"], 1], 2.5,
+            1.5
+          ],
+          "circle-stroke-color": "#ffffff"
+        }
+      });
+
+      const isLightStyle = (state.currentStyle === "liberty" || state.currentStyle === "positron" || state.currentStyle === "arcgis-street");
+      const haloColor = isLightStyle ? "#ffffff" : "#0b1120";
+      const highlightText = isLightStyle ? "#b45309" : "#fde68a";
+      const hospitalText = isLightStyle ? "#be123c" : "#fda4af";
+      const clinicText = isLightStyle ? "#0369a1" : "#bae6fd";
+
+      map.addLayer({
+        id: "dental-labels",
+        type: "symbol",
+        source: "dental-points",
+        minzoom: 0,
+        layout: {
+          "visibility": state.labelMode === "off" ? "none" : "visible",
+          "symbol-sort-key": [
+            "case",
+            ["==", ["get", "highlight"], 1], 0,
+            ["==", ["get", "cat"], "hospital"], 1,
+            2
+          ],
+          "text-field": [
+            "case",
+            ["==", ["get", "highlight"], 1], "★ 大原牙醫診所",
+            ["get", "name"]
+          ],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": [
+            "case",
+            ["==", ["get", "highlight"], 1], 13.5,
+            ["==", ["get", "cat"], "hospital"], 12,
+            10.2
+          ],
+          "text-offset": [0, -1.1],
+          "text-anchor": "bottom",
+          "text-padding": 1,
+          "text-allow-overlap": state.labelMode === "all",
+          "text-ignore-placement": state.labelMode === "all",
+          "text-optional": true
+        },
+        paint: {
+          "text-color": [
+            "case",
+            ["==", ["get", "highlight"], 1], highlightText,
+            ["==", ["get", "cat"], "hospital"], hospitalText,
+            clinicText
+          ],
+          "text-halo-color": haloColor,
+          "text-halo-width": 2.0
+        }
+      });
+
+      let step = 0;
+      pulseTimer = setInterval(() => {
+        if (!map || !map.getLayer("dental-highlight-ring")) return;
+        step = (step + 1) % 30;
+        const t = step / 30;
+        map.setPaintProperty("dental-highlight-ring", "circle-radius", 11 + t * 18);
+        map.setPaintProperty("dental-highlight-ring", "circle-stroke-opacity", 0.95 * (1 - t));
+      }, 65);
+    }
+
+    function initMapLibre() {
+      if (typeof maplibregl === "undefined") {
+        activateFallback();
+        return;
+      }
+      try {
+        map = new maplibregl.Map({
+          container: "map",
+          style: STYLE_URLS.dark,
+          center: [121.4635, 25.0125],
+          zoom: 13.5,
+          pitch: 56,
+          bearing: -14,
+          antialias: true,
+          localIdeographFontFamily: "'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif"
+        });
+        map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+        map.on("style.load", addOverlayLayers);
+        map.on("error", () => {
+          if (!map || !map.loaded()) activateFallback();
+        });
+        const onPointClick = (e) => {
+          const feat = e.features && e.features[0];
+          if (!feat) return;
+          const u = DENTAL_UNITS.find(item => item.id === feat.properties.id);
+          if (u) flyToUnit(u);
+        };
+        const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12 });
+        ["dental-dots", "dental-glow", "dental-labels", "dental-unit-3d"].forEach(layerId => {
+          map.on("click", layerId, onPointClick);
+          map.on("mouseenter", layerId, (e) => {
+            map.getCanvas().style.cursor = "pointer";
+            const feat = e.features && e.features[0];
+            if (!feat) return;
+            const u = DENTAL_UNITS.find(item => item.id === feat.properties.id);
+            if (u) {
+              hoverPopup.setLngLat([u.lng, u.lat]).setHTML(
+                '<div style="color:#0f172a;font-size:12px;font-weight:700;padding:1px 3px;">' +
+                (u.highlight ? "★ " : "") + u.name + '</div>'
+              ).addTo(map);
+            }
+          });
+          map.on("mouseleave", layerId, () => {
+            map.getCanvas().style.cursor = "";
+            hoverPopup.remove();
+          });
+        });
+      } catch (err) {
+        activateFallback();
+      }
+    }
+
+    function projectFallback(lng, lat, w, h) {
+      const dx = (lng - fallbackView.cx) * fallbackView.scale * 0.92;
+      const dy = (fallbackView.cy - lat) * fallbackView.scale;
+      const isoX = w * 0.5 + dx - dy * 0.18;
+      const isoY = h * 0.5 + dy * fallbackView.pitch + dx * 0.08;
+      return [isoX, isoY];
+    }
+
+    function drawBuildingIso(ctx, x, y, w, d, h, topCol, leftCol, rightCol) {
+      ctx.fillStyle = leftCol;
+      ctx.beginPath();
+      ctx.moveTo(x - w, y);
+      ctx.lineTo(x, y + d);
+      ctx.lineTo(x, y + d - h);
+      ctx.lineTo(x - w, y - h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = rightCol;
+      ctx.beginPath();
+      ctx.moveTo(x + w, y);
+      ctx.lineTo(x, y + d);
+      ctx.lineTo(x, y + d - h);
+      ctx.lineTo(x + w, y - h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = topCol;
+      ctx.beginPath();
+      ctx.moveTo(x, y - d - h);
+      ctx.lineTo(x + w, y - h);
+      ctx.lineTo(x, y + d - h);
+      ctx.lineTo(x - w, y - h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawFallback() {
+      const canvas = document.getElementById("fallback-canvas");
+      if (!canvas || !state.usingFallback) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const isLightFb = (state.currentStyle === "liberty" || state.currentStyle === "positron" || state.currentStyle === "arcgis-street");
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+      if (isLightFb) {
+        grad.addColorStop(0, "#f1f5f9");
+        grad.addColorStop(0.6, "#e2e8f0");
+        grad.addColorStop(1, "#cbd5e1");
+      } else {
+        grad.addColorStop(0, "#172554");
+        grad.addColorStop(0.55, "#0f172a");
+        grad.addColorStop(1, "#020617");
+      }
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+      ctx.lineWidth = 1;
+      for (let gx = -w; gx < w * 2; gx += 48) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx - h * 0.3, h);
+        ctx.stroke();
+      }
+      for (let gy = 0; gy < h; gy += 36) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy + w * 0.06);
+        ctx.stroke();
+      }
+
+      // Draw MRT Bannan Corridor
+      ctx.save();
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.65)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      MRT_STATIONS.forEach((s, idx) => {
+        const [sx, sy] = projectFallback(s.lng, s.lat, w, h);
+        if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      MRT_STATIONS.forEach(s => {
+        const [sx, sy] = projectFallback(s.lng, s.lat, w, h);
+        ctx.fillStyle = "#1d4ed8";
+        ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#93c5fd"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = "#93c5fd"; ctx.font = "bold 11px sans-serif";
+        ctx.fillText(s.name, sx + 8, sy + 4);
+      });
+
+      // Draw 3D Isometric Buildings & Pure Color Glow Dots
+      const sorted = state.filtered.slice().sort((a, b) => b.lat - a.lat);
+      sorted.forEach(u => {
+        const [px, py] = projectFallback(u.lng, u.lat, w, h);
+        u._sx = px; u._sy = py;
+        const bh = u.cat === "hospital" ? 20 : (u.highlight ? 16 : 9 + (u.dentists % 4) * 2);
+        const bw = u.cat === "hospital" ? 10 : (u.highlight ? 8 : 5);
+        if (u.highlight) {
+          drawBuildingIso(ctx, px, py, bw, bw * 0.55, bh, "#fbbf24", "#d97706", "#b45309");
+        } else if (u.cat === "hospital") {
+          drawBuildingIso(ctx, px, py, bw, bw * 0.55, bh, "#fb7185", "#e11d48", "#be123c");
+        } else {
+          drawBuildingIso(ctx, px, py, bw, bw * 0.55, bh, "#334155", "#1e293b", "#0f172a");
+        }
+
+        const dotColor = u.highlight ? "#fbbf24" : (u.cat === "hospital" ? "#fb7185" : "#38bdf8");
+        const glowR = u.highlight ? 20 : (u.cat === "hospital" ? 13 : 8);
+        const glow = ctx.createRadialGradient(px, py - bh, 1, px, py - bh, glowR);
+        glow.addColorStop(0, dotColor);
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(px, py - bh, glowR, 0, Math.PI * 2); ctx.fill();
+
+        ctx.fillStyle = dotColor;
+        ctx.beginPath(); ctx.arc(px, py - bh, u.highlight ? 6 : 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = u.highlight ? 2 : 1; ctx.stroke();
+
+        u._bh = bh;
+      });
+
+      if (state.labelMode !== "off") {
+        const placedBoxes = [];
+        const labelPriority = sorted.slice().sort((a, b) => {
+          const pa = a.highlight ? 0 : (a.cat === "hospital" ? 1 : 2);
+          const pb = b.highlight ? 0 : (b.cat === "hospital" ? 1 : 2);
+          return pa - pb;
+        });
+        labelPriority.forEach(u => {
+          const px = u._sx, py = u._sy - (u._bh || 10);
+          const text = (u.highlight ? "★ " : "") + u.name.replace(/（.*）/, "");
+          ctx.font = u.highlight ? "bold 12px sans-serif" : (u.cat === "hospital" ? "bold 11px sans-serif" : "500 9.5px sans-serif");
+          const tw = ctx.measureText(text).width;
+          const bx = px + 8, by = py - 12, bw = tw + 6, bh = 14;
+          const isSel = (state.selectedId && u.id === state.selectedId);
+          const zoomedIn = fallbackView.scale >= 34000;
+          const overlaps = placedBoxes.some(b => !(bx + bw < b.x || bx > b.x + b.w || by + bh < b.y || by > b.y + b.h));
+          if (state.labelMode === "all" || !overlaps || u.highlight || u.cat === "hospital" || isSel || zoomedIn) {
+            placedBoxes.push({ x: bx, y: by, w: bw, h: bh });
+            ctx.fillStyle = isLightFb ? "rgba(255, 255, 255, 0.88)" : "rgba(11, 17, 32, 0.82)";
+            ctx.fillRect(bx - 2, by, bw, bh);
+            if (isLightFb) {
+              ctx.fillStyle = u.highlight ? "#b45309" : (u.cat === "hospital" ? "#be123c" : "#0369a1");
+            } else {
+              ctx.fillStyle = u.highlight ? "#fde68a" : (u.cat === "hospital" ? "#fecdd3" : "#bae6fd");
+            }
+            ctx.fillText(text, bx + 1, py - 2);
+          }
+        });
+      }
+    }
+
+    function activateFallback() {
+      if (state.usingFallback) return;
+      state.usingFallback = true;
+      document.getElementById("map").style.display = "none";
+      const canvas = document.getElementById("fallback-canvas");
+      canvas.style.display = "block";
+      drawFallback();
+
+      canvas.addEventListener("mousedown", (e) => {
+        fallbackView.dragging = true;
+        fallbackView.lx = e.clientX;
+        fallbackView.ly = e.clientY;
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!fallbackView.dragging) return;
+        const dx = e.clientX - fallbackView.lx;
+        const dy = e.clientY - fallbackView.ly;
+        fallbackView.lx = e.clientX;
+        fallbackView.ly = e.clientY;
+        fallbackView.cx -= dx / fallbackView.scale;
+        fallbackView.cy += dy / (fallbackView.scale * fallbackView.pitch);
+        drawFallback();
+      });
+      window.addEventListener("mouseup", () => { fallbackView.dragging = false; });
+      canvas.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        fallbackView.scale = Math.max(10000, Math.min(120000, fallbackView.scale * factor));
+        drawFallback();
+      }, { passive: false });
+      canvas.addEventListener("click", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        let best = null, bestD = 24;
+        state.filtered.forEach(u => {
+          if (typeof u._sx !== "number") return;
+          const d = Math.hypot(cx - u._sx, cy - u._sy);
+          if (d < bestD) { bestD = d; best = u; }
+        });
+        if (best) openDetail(best);
+      });
+      window.addEventListener("resize", drawFallback);
+    }
+
+    // Bind UI Events
+    document.getElementById("btn-focus-dayuan").addEventListener("click", () => {
+      const dayuan = DENTAL_UNITS.find(u => u.highlight);
+      if (dayuan) flyToUnit(dayuan);
+    });
+
+    document.getElementById("style-select").addEventListener("change", (e) => {
+      const val = e.target.value;
+      state.currentStyle = val;
+      if (map && !state.usingFallback && STYLE_URLS[val]) {
+        map.setStyle(STYLE_URLS[val]);
+        map.once("idle", () => {
+          if (!map.getLayer("dental-dots")) addOverlayLayers();
+        });
+      } else if (state.usingFallback) {
+        drawFallback();
+      }
+    });
+
+    document.getElementById("btn-toggle-labels").addEventListener("click", (e) => {
+      if (state.labelMode === "smart") state.labelMode = "all";
+      else if (state.labelMode === "all") state.labelMode = "off";
+      else state.labelMode = "smart";
+      e.target.textContent = state.labelMode === "smart" ? "標籤: 開" : (state.labelMode === "all" ? "標籤: 全開" : "標籤: 關閉");
+      if (map && !state.usingFallback && map.getLayer("dental-labels")) {
+        map.setLayoutProperty("dental-labels", "visibility", state.labelMode === "off" ? "none" : "visible");
+        map.setLayoutProperty("dental-labels", "text-allow-overlap", state.labelMode === "all");
+        map.setLayoutProperty("dental-labels", "text-ignore-placement", state.labelMode === "all");
+      } else if (state.usingFallback) {
+        drawFallback();
+      }
+    });
+
+    document.getElementById("btn-toggle-3d").addEventListener("click", (e) => {
+      state.is3D = !state.is3D;
+      e.target.textContent = state.is3D ? "3D 視角" : "平面俯視";
+      if (map && !state.usingFallback) {
+        map.easeTo({ pitch: state.is3D ? 56 : 0, duration: 600 });
+      } else {
+        fallbackView.pitch = state.is3D ? 0.56 : 0.98;
+        drawFallback();
+      }
+    });
+
+    document.getElementById("btn-tour").addEventListener("click", () => {
+      const dayuan = DENTAL_UNITS.find(u => u.highlight);
+      if (map && !state.usingFallback) {
+        map.flyTo({ center: [121.4635, 25.0125], zoom: 13.3, pitch: 58, bearing: 15, duration: 900 });
+        setTimeout(() => { if (dayuan) flyToUnit(dayuan); }, 1100);
+      } else if (dayuan) {
+        flyToUnit(dayuan);
+      }
+    });
+
+    document.getElementById("btn-drawer").addEventListener("click", () => {
+      document.getElementById("list-drawer").classList.toggle("hidden");
+    });
+    document.getElementById("btn-close-drawer").addEventListener("click", () => {
+      document.getElementById("list-drawer").classList.add("hidden");
+    });
+    document.getElementById("btn-close-detail").addEventListener("click", () => {
+      document.getElementById("detail-card").classList.add("hidden");
+    });
+
+    document.getElementById("drawer-list").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-uid]");
+      if (!btn) return;
+      const u = DENTAL_UNITS.find(item => item.id === btn.dataset.uid);
+      if (u) {
+        flyToUnit(u);
+        if (window.innerWidth < 640) document.getElementById("list-drawer").classList.add("hidden");
+      }
+    });
+
+    document.getElementById("search-input").addEventListener("input", (e) => {
+      state.query = e.target.value;
+      applyFilters();
+    });
+
+    document.getElementById("zone-select").addEventListener("change", (e) => {
+      state.zone = e.target.value;
+      applyFilters();
+      if (state.filtered.length && map && !state.usingFallback) {
+        const first = state.filtered[0];
+        map.flyTo({ center: [first.lng, first.lat], zoom: state.zone === "all" ? 13.5 : 14.8, duration: 850 });
+      }
+    });
+
+    document.getElementById("cat-filters").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-cat]");
+      if (!btn) return;
+      state.cat = btn.dataset.cat;
+      document.querySelectorAll(".cat-btn").forEach(b => {
+        if (b.dataset.cat === state.cat) {
+          b.className = "cat-btn px-2 py-0.5 rounded-lg text-[11px] font-bold bg-sky-500 text-slate-950";
+        } else if (b.dataset.cat === "highlight") {
+          b.className = "cat-btn px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-800 text-amber-300 border border-amber-400/40";
+        } else if (b.dataset.cat === "hospital") {
+          b.className = "cat-btn px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-800 text-rose-300";
+        } else {
+          b.className = "cat-btn px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-800 text-slate-300";
+        }
+      });
+      applyFilters();
+      if (state.cat === "highlight") {
+        const dayuan = DENTAL_UNITS.find(u => u.highlight);
+        if (dayuan) flyToUnit(dayuan);
+      }
+    });
+
+    window.addEventListener("load", () => {
+      renderDrawer();
+      initMapLibre();
+      const dayuan = DENTAL_UNITS.find(u => u.highlight);
+      if (dayuan) openDetail(dayuan);
+    });
+  </script>
+</body>
+</html>
